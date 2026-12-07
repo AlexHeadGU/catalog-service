@@ -4,11 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"log"
 	"net/url"
 	"strconv"
 	"time"
 
+	"github.com/rs/zerolog/log"
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect/pgdialect"
 	"github.com/uptrace/bun/driver/pgdriver"
@@ -54,10 +54,7 @@ func NewClient(ctx context.Context, cfg section.RepositoryPostgres) (*Client, er
 		pgdriver.WithWriteTimeout(cfg.WriteTimeout),
 	)
 
-	log.Printf(
-		"read_timeout=%s write_timeout=%s",
-		cfg.ReadTimeout, cfg.WriteTimeout,
-	)
+	log.Info().Str("read_timeout", cfg.ReadTimeout.String()).Str("write_timeout", cfg.WriteTimeout.String()).Msg("Initializing PostgreSQL connection")
 
 	// Шаг 2: Создаём sql.DB через pgdriver
 	sqlDB := sql.OpenDB(connector)
@@ -74,6 +71,8 @@ func NewClient(ctx context.Context, cfg section.RepositoryPostgres) (*Client, er
 		_ = sqlDB.Close()
 		return nil, fmt.Errorf("ping: %w", err)
 	}
+
+	log.Info().Msg("PostgreSQL connection established")
 
 	// Шаг 5: Возвращаем Client
 	return &Client{

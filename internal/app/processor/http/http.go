@@ -2,13 +2,16 @@ package rprocessor
 
 import (
 	"fmt"
-	"log"
 	"net/http"
 
 	"github.com/gorilla/mux"
+	"github.com/rs/zerolog/log"
 
 	"github.com/AlexHeadGU/catalog-service/internal/app/config/section"
 	rhandler "github.com/AlexHeadGU/catalog-service/internal/app/handler/http"
+	"github.com/AlexHeadGU/catalog-service/internal/app/util"
+	"github.com/AlexHeadGU/catalog-service/internal/pkg/http/httph"
+	"github.com/AlexHeadGU/catalog-service/internal/pkg/http/mzerolog"
 )
 
 type httpProc struct {
@@ -24,6 +27,13 @@ func NewHTTP(
 ) *httpProc {
 	r := mux.NewRouter()
 	r.NotFoundHandler = http.HandlerFunc(handlerNotFound)
+
+	r.Use(
+		httph.NewErrorMiddleware(),
+		mzerolog.NewMiddleware(
+			mzerolog.WithSkipper(util.IsFilteredHttpRoute),
+		),
+	)
 
 	vGenericRegHealthCheck(r, hHealth)
 
@@ -43,7 +53,7 @@ func NewHTTP(
 		if path == "" || len(methods) == 0 {
 			return nil
 		}
-		log.Printf("route: %v %s", methods, path)
+		log.Info().Strs("methods", methods).Str("path", path).Msg("route")
 		return nil
 	})
 
@@ -55,6 +65,6 @@ func NewHTTP(
 }
 
 func (p *httpProc) Serve() error {
-	log.Printf("Starting HTTP server on %s", p.addr)
+	log.Info().Str("addr", p.addr).Msg("Starting HTTP server")
 	return p.server.ListenAndServe()
 }
