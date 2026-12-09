@@ -34,18 +34,14 @@ func (c *Client) GetRawBunDB() *bun.DB {
 }
 
 func NewClient(ctx context.Context, cfg section.RepositoryPostgres) (*Client, error) {
-	// Шаг 1: Сформируйте DSN
 	var u url.URL
 	u.Scheme = "postgres"
 	u.Host = cfg.Address
 	u.User = url.UserPassword(cfg.Username, cfg.Password)
 	u.Path = cfg.Name
-
 	args := make(url.Values)
 	args.Set("sslmode", "disable")
-
 	u.RawQuery = args.Encode()
-
 	dsn := u.String()
 
 	connector := pgdriver.NewConnector(
@@ -56,14 +52,11 @@ func NewClient(ctx context.Context, cfg section.RepositoryPostgres) (*Client, er
 
 	log.Info().Str("read_timeout", cfg.ReadTimeout.String()).Str("write_timeout", cfg.WriteTimeout.String()).Msg("Initializing PostgreSQL connection")
 
-	// Шаг 2: Создаём sql.DB через pgdriver
 	sqlDB := sql.OpenDB(connector)
 	sqlDB.SetMaxOpenConns(10)
 
-	// Шаг 3: Создаём bun.DB
-	db := bun.NewDB(sqlDB, pgdialect.New(), bun.WithDiscardUnknownColumns())
+	bunDB := bun.NewDB(sqlDB, pgdialect.New(), bun.WithDiscardUnknownColumns())
 
-	// Шаг 4: Проверяем соединение с таймаутом 2 секунды
 	pingCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 
@@ -76,8 +69,8 @@ func NewClient(ctx context.Context, cfg section.RepositoryPostgres) (*Client, er
 
 	// Шаг 5: Возвращаем Client
 	return &Client{
-		_bunDB:   db,
-		rawBunDB: db,
+		_bunDB:   newTxInjector(bunDB),
+		rawBunDB: bunDB,
 		cfg:      cfg,
 	}, nil
 }
@@ -124,4 +117,32 @@ func (c *Client) Migrate(ctx context.Context) (oldVer, newVer int64, err error) 
 	}
 
 	return oldVer, newVer, nil
+}
+
+func (c *Client) InsideTx(ctx context.Context, fn func(ctx context.Context) error) error {
+	if tx := getTxFromContext(ctx); tx.Tx != nil {
+		return fn(ctx)
+	}
+
+	tx, err := c.rawBunDB.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("error transaction: %w", err)
+	}
+
+	done := false
+	defer func() {
+		if !done {
+			_ = tx.Rollback()
+		}
+	}()
+
+	txCtx := setTxToContext(ctx, tx)
+	err = fn(txCtx)
+	if err != nil {
+		return err
+	}
+
+	done = true
+
+	return tx.Commit()
 }
